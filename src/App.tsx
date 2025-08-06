@@ -1,92 +1,62 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { KVStore } from "./lib/storage/kv-store";
-import { useKVStore } from "./lib/storage/reactive";
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { GLOBAL_STORAGE_BACKEND } from "./lib/storage/backend/global";
+import { Depot } from "./lib/storage/depot/depot";
+import { useDepot } from "./lib/storage/depot/reactive";
+import { DepotInspector } from "./lib/storage/depot/debug";
 
-const store = KVStore.global();
-const iso1 = store.isolate('iso1');
-const iso2 = store.isolate('iso2');
+const testDepot = await Depot.create(GLOBAL_STORAGE_BACKEND, 'test');
+const otherDepot = await Depot.create(GLOBAL_STORAGE_BACKEND, 'foo');
 
-(window as any).store = store;
+(window as any).backend = GLOBAL_STORAGE_BACKEND;
+(window as any).Depot = Depot;
 
 function App() {
-
-  const [kv, setKv] = useState(store);
-
-  // useEffect(() => {
-  //   const interval = setInterval(() => {
-  //     if (kv === store) {
-  //       setKv(iso1);
-  //     } else if (kv === iso1) {
-  //       setKv(iso2);
-  //     } else {
-  //       setKv(store);
-  //     }
-  //   }, 3000);
-
-  //   return () => clearInterval(interval);
-  // }, [kv]);
+  const [depot, setDepot] = useState(testDepot);
 
   return (
     <div>
-      <h1>Global Storage</h1>
+      <h1>Depot Demo</h1>
       <Suspense fallback={<div>Loading...</div>}>
-        <ShowStorage storage={kv} />
+        <UserProfile depot={depot} />
+        <DepotInspector depot={depot} />
       </Suspense>
-    </div>
-  )
-}
-
-function ShowStorage({ storage }: { storage: KVStore }) {
-  const data = useKVStore(storage);
-
-  return (
-    <div style={{ display: "flex", flexDirection: "row", gap: "10px" }}>
-      <div>
-        <h2>Backend Debug</h2>
-        <ShowTable data={storage.backendDebug()} />
-      </div>
-      <div>
-        <h2>Data</h2>
-        <ShowTable data={data} />
-      </div>
     </div>
   )
 }
 
 export default App
 
-export function NullByteString({ value }: { value: string }) {
-  const parts = value.split("\0");
-  return (
-    <>
-      {parts[0]}
-      {parts.slice(1).map((part) => (
-        <>
-          <span style={{ backgroundColor: "lightyellow", border: "3px solid darkyellow", padding: "1px 2px", borderRadius: "5px", userSelect: "none" }}>{"0"}</span>
-          {part}
-        </>
-      ))}
-    </>
-  )
-}
+function UserProfile({ depot }: { depot: Depot }) {
+  const { name, email, preferences } = useDepot(depot, ({ name, email, preferences }) => ({ 
+    name, 
+    email, 
+    preferences 
+  }));
+  
+  const updateName = useCallback(() => {
+    depot.set('name', 'John Doe');
+  }, [depot]);
 
-export function ShowTable({ data }: { data: Record<string, unknown> }) {
+  const updateEmail = useCallback(() => {
+    depot.set('email', 'john@example.com');
+  }, [depot]);
+
+  const updatePreferences = useCallback(() => {
+    depot.set('preferences', JSON.stringify({ theme: 'dark', notifications: true }));
+  }, [depot]);
+
   return (
-    <table style={{ border: "1px solid black" }}>
-      <tbody>
-        {Object.entries(data).map(([key, value], index) => (
-          <tr key={key} style={{ backgroundColor: index % 2 ? "lightgray" : "white" }}>
-            <td style={{ minWidth: "150px", padding: "3px 10px" }}>{key}</td>
-            <td style={{ minWidth: "150px", padding: "3px 10px" }}>
-              {typeof value === "string" 
-                ? <pre><NullByteString value={value} /></pre> 
-                : typeof value === "object" && value !== null
-                  ? <ShowTable data={value as Record<string, unknown>} />
-                  : <pre>{JSON.stringify(value, null, 2)}</pre>}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  )
+    <div style={{ border: '1px solid #ccc', padding: '20px', margin: '20px' }}>
+      <h2>User Profile</h2>
+      <p><strong>Name:</strong> {name || 'Not set'}</p>
+      <p><strong>Email:</strong> {email || 'Not set'}</p>
+      <p><strong>Preferences:</strong> {preferences || 'Not set'}</p>
+      
+      <div style={{ marginTop: '10px' }}>
+        <button type="button" onClick={updateName} style={{ marginRight: '10px' }}>Update Name</button>
+        <button type="button" onClick={updateEmail} style={{ marginRight: '10px' }}>Update Email</button>
+        <button type="button" onClick={updatePreferences}>Update Preferences</button>
+      </div>
+    </div>
+  );
 }

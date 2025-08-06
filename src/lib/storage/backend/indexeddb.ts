@@ -16,6 +16,7 @@ export class IndexedDBStorageBackend extends AbstractStorageBackend {
     private db: IDBDatabase | null = null;
     private broadcastChannel: BroadcastChannel | null = null;
     private watchers: Set<(key: string, value: string | null) => void> = new Set();
+    readonly uniqueId: string;
 
     /**
      * Constructor for the IndexedDB storage backend.
@@ -31,6 +32,7 @@ export class IndexedDBStorageBackend extends AbstractStorageBackend {
         this.storeName = storeName;
         this.broadcastChannelName = broadcastChannelName;
         this.version = version;
+        this.uniqueId = crypto.randomUUID();
     }
 
     /**
@@ -74,6 +76,7 @@ export class IndexedDBStorageBackend extends AbstractStorageBackend {
      * @param value - The value of the change.
      */
     private notifyWatchers(key: string, value: string | null): void {
+        console.log('notifyWatchers', key, value);
         this.watchers.forEach(watcher => watcher(key, value));
     }
 
@@ -84,6 +87,7 @@ export class IndexedDBStorageBackend extends AbstractStorageBackend {
      * @param value - The value of the change.
      */
     private broadcastUpdate(key: string, value: string | null): void {
+        this.notifyWatchers(key, value);
         this.broadcastChannel?.postMessage({ key, value });
     }
 
@@ -94,7 +98,6 @@ export class IndexedDBStorageBackend extends AbstractStorageBackend {
      * @returns A promise that resolves with the value.
      */
     async get(key: string): Promise<string | null> {
-        await this.init();
         return new Promise((resolve, reject) => {
             const transaction = this.db?.transaction(this.storeName, 'readonly');
             const store = transaction?.objectStore(this.storeName);
@@ -122,7 +125,6 @@ export class IndexedDBStorageBackend extends AbstractStorageBackend {
      * @param value - The value to set.
      */
     async set(key: string, value: string): Promise<void> {
-        await this.init();
         return new Promise((resolve, reject) => {
             const transaction = this.db?.transaction(this.storeName, 'readwrite');
             const store = transaction?.objectStore(this.storeName);
@@ -150,7 +152,6 @@ export class IndexedDBStorageBackend extends AbstractStorageBackend {
      * @param key - The key of the value to delete.
      */
     async del(key: string): Promise<void> {
-        await this.init();
         return new Promise((resolve, reject) => {
             const transaction = this.db?.transaction(this.storeName, 'readwrite');
             const store = transaction?.objectStore(this.storeName);
@@ -178,7 +179,6 @@ export class IndexedDBStorageBackend extends AbstractStorageBackend {
      * @returns A promise that resolves with the keys.
      */
     async keys(): Promise<string[]> {
-        await this.init();
         return new Promise((resolve, reject) => {
             const transaction = this.db?.transaction(this.storeName, 'readonly');
             const store = transaction?.objectStore(this.storeName);
@@ -210,6 +210,106 @@ export class IndexedDBStorageBackend extends AbstractStorageBackend {
         return () => {
             this.watchers.delete(callback);
         };
+    }
+
+    getRange(range: IDBKeyRange): Promise<Record<string, string>> {
+        const keys = this.keysRange(range);
+        const values = new Promise<string[]>((resolve, reject) => {
+            const transaction = this.db?.transaction(this.storeName, 'readonly');
+            const store = transaction?.objectStore(this.storeName);
+            const request = store?.getAll(range);
+
+            if (!request) {
+                reject(new Error('Failed to get range from IndexedDB'));
+                return;
+            }
+
+            request.onerror = () => {
+                reject(new Error('Failed to get range from IndexedDB'));
+            };
+
+            request.onsuccess = () => {
+                resolve(request.result as string[]);
+            };
+        });
+
+        return Promise.all([keys, values]).then(([keys, values]) => {
+            return keys.reduce((acc, key, index) => {
+                acc[key] = values[index];
+                return acc;
+            }, {} as Record<string, string>);
+        });
+    }
+
+    setRange(range: IDBKeyRange, value: string | null): Promise<void> {
+        return new Promise((resolve, reject) => {
+            const transaction = this.db?.transaction(this.storeName, 'readwrite');
+            const store = transaction?.objectStore(this.storeName);
+            const request = store?.put({ key: range.lower, value });
+
+            if (!request) {
+                reject(new Error('Failed to set range in IndexedDB'));
+                return;
+            }
+
+            request.onerror = () => {
+                reject(new Error('Failed to set range in IndexedDB'));
+            };
+
+            request.onsuccess = () => {
+                resolve();
+            };
+        });
+    }     
+
+    delRange(range: IDBKeyRange): Promise<void> {
+        return new Promise((resolve, reject) => {
+            const transaction = this.db?.transaction(this.storeName, 'readwrite');
+            const store = transaction?.objectStore(this.storeName);
+            const request = store?.delete(range);
+
+            if (!request) {
+                reject(new Error('Failed to delete range from IndexedDB'));
+                return;
+            }
+
+            request.onerror = () => {
+                reject(new Error('Failed to delete range from IndexedDB'));
+            };
+
+            request.onsuccess = () => {
+                resolve();
+            };
+        });
+    }
+
+    keysRange(range: IDBKeyRange): Promise<string[]> {
+        return new Promise((resolve, reject) => {
+            const transaction = this.db?.transaction(this.storeName, 'readonly');
+            const store = transaction?.objectStore(this.storeName);
+            const request = store?.getAllKeys(range);
+
+            if (!request) {
+                reject(new Error('Failed to get keys range from IndexedDB'));
+                return;
+            }
+
+            request.onerror = () => {
+                reject(new Error('Failed to get keys range from IndexedDB'));
+            };
+
+            request.onsuccess = () => {
+                resolve(request.result as string[]);
+            };
+        });
+    }
+
+    watchRange(range: IDBKeyRange, callback: (key: string, value: string | null) => void): () => void {
+        return this.watch((key, value) => {
+            if (range.includes(key)) {
+                callback(key, value);
+            }
+        });
     }
 
     /**
